@@ -110,6 +110,15 @@ pub enum BlockId {
     Sculk = 102,
     MangroveLog = 103,
     SeaLantern = 104,
+    RedWool = 105,
+    BlueWool = 106,
+    YellowWool = 107,
+    GreenWool = 108,
+    BlackWool = 109,
+    OakStairs = 110,
+    StoneStairs = 111,
+    SoulSand = 112,
+    EndCrystal = 113,
     ModStart = 1000,
 }
 
@@ -221,6 +230,15 @@ impl BlockId {
             102 => Self::Sculk,
             103 => Self::MangroveLog,
             104 => Self::SeaLantern,
+            105 => Self::RedWool,
+            106 => Self::BlueWool,
+            107 => Self::YellowWool,
+            108 => Self::GreenWool,
+            109 => Self::BlackWool,
+            110 => Self::OakStairs,
+            111 => Self::StoneStairs,
+            112 => Self::SoulSand,
+            113 => Self::EndCrystal,
             _ => Self::Stone,
         }
     }
@@ -229,8 +247,16 @@ impl BlockId {
         self as u16
     }
 
+    /// Escaliers traités comme des dalles (demi-hauteur) pour collision/mesh, par simplicité.
     pub fn is_slab(self) -> bool {
-        matches!(self, Self::OakSlab | Self::StoneSlab)
+        matches!(
+            self,
+            Self::OakSlab | Self::StoneSlab | Self::OakStairs | Self::StoneStairs
+        )
+    }
+
+    pub fn is_stair(self) -> bool {
+        matches!(self, Self::OakStairs | Self::StoneStairs)
     }
 
     pub fn is_solid(self) -> bool {
@@ -276,6 +302,7 @@ impl BlockId {
         )
     }
 
+    /// Note: `EndCrystal` reste solide/pleine pour simplifier (bloc décoratif lumineux).
     pub fn is_opaque(self) -> bool {
         self.is_solid() && !self.is_transparent() && !self.is_non_cube()
     }
@@ -324,6 +351,8 @@ impl BlockId {
                 | Self::EndPortal
                 | Self::OakSlab
                 | Self::StoneSlab
+                | Self::OakStairs
+                | Self::StoneStairs
                 | Self::Rail
                 | Self::BrewingStand
                 | Self::Fence
@@ -369,6 +398,8 @@ impl BlockId {
                 | Self::EndPortal
                 | Self::OakSlab
                 | Self::StoneSlab
+                | Self::OakStairs
+                | Self::StoneStairs
                 | Self::Rail
                 | Self::BrewingStand
                 | Self::Fence
@@ -439,6 +470,7 @@ impl BlockId {
             Self::NetherPortal | Self::RedstoneTorch | Self::EndPortal => 0.7,
             Self::SeaLantern => 1.0,
             Self::Pumpkin => 0.6,
+            Self::EndCrystal => 1.0,
             _ => 0.0,
         }
     }
@@ -539,6 +571,15 @@ impl BlockId {
             Self::Sculk => "Sculk",
             Self::MangroveLog => "Bûche de palétuvier",
             Self::SeaLantern => "Lanterne aquatique",
+            Self::RedWool => "Laine rouge",
+            Self::BlueWool => "Laine bleue",
+            Self::YellowWool => "Laine jaune",
+            Self::GreenWool => "Laine verte",
+            Self::BlackWool => "Laine noire",
+            Self::OakStairs => "Escalier en chêne",
+            Self::StoneStairs => "Escalier en pierre",
+            Self::SoulSand => "Sable des âmes",
+            Self::EndCrystal => "Cristal de l'End",
             Self::ModStart => "Mod",
         }
     }
@@ -646,6 +687,15 @@ impl BlockId {
             Self::Sculk => [110, 110, 110],
             Self::MangroveLog => [112, 111, 112],
             Self::SeaLantern => [113, 113, 113],
+            Self::RedWool => [114, 114, 114],
+            Self::BlueWool => [115, 115, 115],
+            Self::YellowWool => [116, 116, 116],
+            Self::GreenWool => [117, 117, 117],
+            Self::BlackWool => [118, 118, 118],
+            Self::OakStairs => [10, 10, 10],
+            Self::StoneStairs => [9, 9, 9],
+            Self::SoulSand => [119, 119, 119],
+            Self::EndCrystal => [120, 120, 120],
             Self::ModStart => [3, 3, 3],
         }
     }
@@ -680,11 +730,20 @@ impl BlockId {
             | Self::Leaves
             | Self::Snow
             | Self::Wool
+            | Self::RedWool
+            | Self::BlueWool
+            | Self::YellowWool
+            | Self::GreenWool
+            | Self::BlackWool
             | Self::RedstoneTorch
             | Self::Cactus => 0.2,
-            Self::Grass | Self::Dirt | Self::Sand | Self::Clay | Self::Gravel | Self::Farmland => {
-                0.5
-            }
+            Self::Grass
+            | Self::Dirt
+            | Self::Sand
+            | Self::Clay
+            | Self::Gravel
+            | Self::Farmland
+            | Self::SoulSand => 0.5,
             Self::Glass | Self::Ice | Self::Glowstone | Self::Melon | Self::Pumpkin => 0.3,
             Self::Wood
             | Self::Planks
@@ -709,7 +768,7 @@ impl BlockId {
             Self::IronBlock | Self::GoldBlock | Self::DiamondBlock => 5.0,
             Self::Obsidian => 50.0,
             Self::Bedrock => 1000.0,
-            Self::OakSlab | Self::StoneSlab => 2.0,
+            Self::OakSlab | Self::StoneSlab | Self::OakStairs | Self::StoneStairs => 2.0,
             Self::BlastFurnace | Self::Smoker => 3.5,
             Self::AncientDebris => 30.0,
             Self::NetheriteBlock => 50.0,
@@ -728,6 +787,7 @@ impl BlockId {
             Self::Sculk => 0.2,
             Self::MangroveLog => 2.0,
             Self::SeaLantern => 0.3,
+            Self::EndCrystal => 1.0,
             Self::ModStart => 1.0,
         }
     }
@@ -749,6 +809,7 @@ impl BlockId {
                 | Self::DiamondBlock
                 | Self::Obsidian
                 | Self::Glowstone
+                | Self::StoneStairs
         )
     }
 }

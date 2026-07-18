@@ -47,6 +47,23 @@ impl Dimension {
             Self::End => Self::Overworld,
         }
     }
+
+    /// Identifiant réseau (0 overworld, 1 nether, 2 end).
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Self::Overworld => 0,
+            Self::Nether => 1,
+            Self::End => 2,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Nether,
+            2 => Self::End,
+            _ => Self::Overworld,
+        }
+    }
 }
 
 /// Remplit un cadre de portail obsidienne (2×3 intérieur) si valide, ou allume le feu.

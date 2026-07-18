@@ -5,7 +5,7 @@ use crate::item::ItemId;
 use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const MOB_MESH_COUNT: usize = 41;
+pub const MOB_MESH_COUNT: usize = 44;
 pub const MOB_ATLAS_TILES: u32 = 8; // 8×8 = 64 couleurs
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -105,6 +105,9 @@ pub enum MobKind {
     Endermite,
     Shulker,
     EnderDragon,
+    Guardian,
+    ElderGuardian,
+    Wither,
 }
 
 impl MobKind {
@@ -113,7 +116,7 @@ impl MobKind {
     }
 
     pub fn from_u8(v: u8) -> Option<Self> {
-        if v <= MobKind::EnderDragon as u8 {
+        if v <= MobKind::Wither as u8 {
             // Safety: enum is contiguous from 0
             Some(unsafe { std::mem::transmute(v) })
         } else {
@@ -156,6 +159,9 @@ impl MobKind {
             Self::Slime | Self::MagmaCube => 16.0,
             Self::Phantom | Self::Ghast => 20.0,
             Self::EnderDragon => 200.0,
+            Self::Guardian => 30.0,
+            Self::ElderGuardian => 80.0,
+            Self::Wither => 300.0,
         }
     }
 
@@ -183,6 +189,9 @@ impl MobKind {
                 | Self::Endermite
                 | Self::Shulker
                 | Self::EnderDragon
+                | Self::Guardian
+                | Self::ElderGuardian
+                | Self::Wither
         )
     }
 
@@ -227,6 +236,9 @@ impl MobKind {
             Self::Piglin => (ItemId::GoldIngot, 1),
             Self::Shulker => (ItemId::IronIngot, 1),
             Self::EnderDragon => (ItemId::Diamond, 5),
+            Self::Guardian => (ItemId::Prismarine, 2),
+            Self::ElderGuardian => (ItemId::SeaLantern, 1),
+            Self::Wither => (ItemId::Diamond, 3),
         }
     }
 
@@ -273,6 +285,9 @@ impl MobKind {
             Self::Endermite => 38,
             Self::Shulker => 39,
             Self::EnderDragon => 40,
+            Self::Guardian => 41,
+            Self::ElderGuardian => 42,
+            Self::Wither => 43,
         }
     }
 
@@ -301,6 +316,9 @@ impl MobKind {
             Self::Villager | Self::Turtle => 1.0,
             Self::Endermite => 1.8,
             Self::EnderDragon => 1.4,
+            Self::Guardian => 1.6,
+            Self::ElderGuardian => 1.2,
+            Self::Wither => 1.6,
             _ => 1.2,
         }
     }
@@ -318,6 +336,9 @@ impl MobKind {
             Self::Phantom | Self::Blaze | Self::Ghast => 4.0,
             Self::IronGolem => 7.0,
             Self::EnderDragon => 12.0,
+            Self::Guardian => 4.0,
+            Self::ElderGuardian => 6.0,
+            Self::Wither => 8.0,
             _ => 0.0,
         }
     }
@@ -381,6 +402,9 @@ impl MobKind {
             "endermite" => Self::Endermite,
             "shulker" => Self::Shulker,
             "enderdragon" | "ender_dragon" | "dragon" => Self::EnderDragon,
+            "guardian" => Self::Guardian,
+            "elderguardian" | "elder_guardian" => Self::ElderGuardian,
+            "wither" => Self::Wither,
             _ => return None,
         })
     }
@@ -428,6 +452,9 @@ impl MobKind {
             Self::Endermite => "Endermite",
             Self::Shulker => "Shulker",
             Self::EnderDragon => "Dragon de l'Ender",
+            Self::Guardian => "Gardien",
+            Self::ElderGuardian => "Gardien ancien",
+            Self::Wither => "Wither",
         }
     }
 }
@@ -812,7 +839,8 @@ impl MobWorld {
                         result.arrows.push((origin, dir));
                     }
                 }
-            } else if kind == MobKind::EnderDragon {
+            } else if kind == MobKind::EnderDragon || kind == MobKind::Wither {
+                // Wither : boss volant réutilisant le comportement du dragon (attaque de mêlée).
                 if dist_player > 0.15 && dist_player < 48.0 {
                     let dir = to_player.normalize_or_zero();
                     yaw = dir.x.atan2(dir.z).to_degrees();
@@ -910,6 +938,7 @@ impl MobWorld {
                     | MobKind::Bee
                     | MobKind::Parrot
                     | MobKind::EnderDragon
+                    | MobKind::Wither
             );
             if !flies {
                 let desired = pos;
@@ -930,8 +959,8 @@ impl MobWorld {
                     ground + 3.0 + (age * 3.0).sin().abs() * 1.5
                 }
                 MobKind::Squid | MobKind::Cod | MobKind::Salmon => ground.min(62.0),
-                MobKind::EnderDragon => ground + 4.0 + (age * 0.8).sin() * 2.0,
-                MobKind::Drowned => ground,
+                MobKind::EnderDragon | MobKind::Wither => ground + 4.0 + (age * 0.8).sin() * 2.0,
+                MobKind::Drowned | MobKind::Guardian | MobKind::ElderGuardian => ground,
                 _ => ground,
             };
 
@@ -1363,6 +1392,31 @@ pub fn build_dragon_mesh(tile: u8) -> (Vec<Vertex>, Vec<u32>) {
     (v, i)
 }
 
+pub fn build_guardian_mesh(tile: u8) -> (Vec<Vertex>, Vec<u32>) {
+    let mut v = Vec::new();
+    let mut i = Vec::new();
+    push_box(&mut v, &mut i, Vec3::new(0.0, 0.6, 0.0), Vec3::new(0.7, 0.7, 0.7), tile);
+    for (x, y, z) in [
+        (0.45, 0.6, 0.0),
+        (-0.45, 0.6, 0.0),
+        (0.0, 1.05, 0.0),
+        (0.0, 0.15, 0.0),
+    ] {
+        push_box(&mut v, &mut i, Vec3::new(x, y, z), Vec3::new(0.15, 0.15, 0.15), tile);
+    }
+    (v, i)
+}
+
+pub fn build_wither_mesh(tile: u8) -> (Vec<Vertex>, Vec<u32>) {
+    let mut v = Vec::new();
+    let mut i = Vec::new();
+    push_box(&mut v, &mut i, Vec3::new(0.0, 3.0, 0.0), Vec3::new(0.9, 0.9, 2.4), tile);
+    for x in [-0.9, 0.0, 0.9] {
+        push_box(&mut v, &mut i, Vec3::new(x, 3.6, 1.3), Vec3::new(0.55, 0.55, 0.6), tile);
+    }
+    (v, i)
+}
+
 pub fn build_creeper_mesh(tile: u8) -> (Vec<Vertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut i = Vec::new();
@@ -1441,6 +1495,9 @@ pub fn build_all_mob_meshes() -> Vec<(Vec<Vertex>, Vec<u32>)> {
         build_tiny_animal_mesh(38),  // endermite
         build_creeper_mesh(39),      // shulker
         build_dragon_mesh(40),       // ender dragon
+        build_guardian_mesh(41),     // guardian
+        build_guardian_mesh(42),     // elder guardian
+        build_wither_mesh(43),       // wither
     ]
 }
 
@@ -1449,7 +1506,7 @@ pub fn mob_atlas_rgba() -> (u32, u32, Vec<u8>) {
     let tiles = MOB_ATLAS_TILES;
     let w = tw * tiles;
     let h = tw * tiles;
-    let colors: [[u8; 4]; 41] = [
+    let colors: [[u8; 4]; 44] = [
         [110, 70, 40, 255],   // cow
         [240, 160, 170, 255], // pig
         [235, 235, 235, 255], // sheep
@@ -1491,9 +1548,12 @@ pub fn mob_atlas_rgba() -> (u32, u32, Vec<u8>) {
         [120, 40, 140, 255],  // endermite
         [140, 80, 160, 255],  // shulker
         [20, 10, 30, 255],    // ender dragon
+        [80, 180, 150, 255],  // guardian
+        [50, 130, 110, 255],  // elder guardian
+        [25, 25, 28, 255],    // wither
     ];
     let mut px = vec![0u8; (w * h * 4) as usize];
-    for tile in 0..41u32 {
+    for tile in 0..44u32 {
         let c = colors[tile as usize];
         let col = tile % tiles;
         let row = tile / tiles;

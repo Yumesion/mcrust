@@ -342,6 +342,19 @@ where
         }
     }
 
+    // Trop d'émetteurs ferait exploser le coût du scan par-bloc ci-dessous :
+    // ne garder que les plus proches du centre du chunk (approximation
+    // suffisante, la lumière lointaine tombe à 0 de toute façon).
+    if emitters.len() > 32 {
+        let ccx = base_wx + CHUNK_SIZE / 2;
+        let ccy = CHUNK_HEIGHT / 2;
+        let ccz = base_wz + CHUNK_SIZE / 2;
+        emitters.sort_by_key(|&(ex, ey, ez, _)| {
+            (ex - ccx).abs() + (ey - ccy).abs() + (ez - ccz).abs()
+        });
+        emitters.truncate(32);
+    }
+
     for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {

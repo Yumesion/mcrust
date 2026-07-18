@@ -217,6 +217,11 @@ pub fn break_block(
     }
     world.set_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z, BlockId::Air);
     world.mark_neighbors_dirty(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
+    if matches!(block, BlockId::Piston | BlockId::StickyPiston) {
+        world
+            .piston_facing
+            .remove(&(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z));
+    }
     if !creative {
         player.inventory.damage_selected_tool();
     }

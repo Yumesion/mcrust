@@ -3,7 +3,7 @@
 use crate::commands::creative_palette;
 use crate::crafting::{consume_craft_grid, match_grid};
 use crate::inventory::Inventory;
-use crate::item::ItemStack;
+use crate::item::{ItemId, ItemStack};
 use crate::registry::Registry;
 use crate::skin::SkinManager;
 use crate::textures::{self, TextureAtlas};
@@ -205,6 +205,76 @@ pub fn draw_container(
             }
         });
 
+    // Livre de recettes (établi ou inventaire joueur)
+    if matches!(kind, ContainerKind::CraftingTable | ContainerKind::Player) {
+        let book_x = if kind == ContainerKind::Player && creative {
+            origin.x + panel_w + 12.0 + 216.0 + 24.0
+        } else {
+            origin.x + panel_w + 12.0
+        };
+        egui::Area::new(egui::Id::new("mc_recipe_book"))
+            .fixed_pos(egui::pos2(book_x, origin.y))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(198, 198, 198))
+                    .stroke(egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(50, 50, 50)))
+                    .inner_margin(6.0)
+                    .show(ui, |ui| {
+                        ui.set_width(200.0);
+                        ui.label(egui::RichText::new("Livre de recettes").strong());
+                        ui.separator();
+                        let (grid_w, grid_h): (usize, usize) = if kind == ContainerKind::Player {
+                            (2, 2)
+                        } else {
+                            (3, 3)
+                        };
+                        egui::ScrollArea::vertical()
+                            .max_height(panel_h - 40.0)
+                            .show(ui, |ui| {
+                                for recipe in &registry.recipes {
+                                    let Some(result_id) = registry.item_by_name(&recipe.result)
+                                    else {
+                                        continue;
+                                    };
+                                    ui.horizontal(|ui| {
+                                        let size = 24.0;
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(size, size),
+                                            egui::Sense::HOVER,
+                                        );
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            2.0,
+                                            egui::Color32::from_rgb(160, 160, 160),
+                                        );
+                                        if let Some(tile) = textures::item_tile_index(result_id) {
+                                            let tex_id = format!("recipe_tile_{tile}");
+                                            let handle =
+                                                atlas.egui_tile(ui.ctx(), &tex_id, tile);
+                                            ui.painter().image(
+                                                handle.id(),
+                                                rect.shrink(2.0),
+                                                egui::Rect::from_min_max(
+                                                    egui::pos2(0.0, 0.0),
+                                                    egui::pos2(1.0, 1.0),
+                                                ),
+                                                egui::Color32::WHITE,
+                                            );
+                                        }
+                                        let resp = ui.button(result_id.name());
+                                        if resp.clicked() {
+                                            fill_craft_grid_from_recipe(
+                                                inv, recipe, registry, kind, grid_w, grid_h,
+                                            );
+                                        }
+                                    });
+                                }
+                            });
+                    });
+            });
+    }
+
     // Palette créative (mode créatif, inventaire joueur uniquement)
     if kind == ContainerKind::Player && creative {
         let pal_x = origin.x + panel_w + 12.0;
@@ -308,6 +378,71 @@ pub fn draw_container(
                     }
                 });
         }
+    }
+}
+
+/// Tente de remplir la grille de craft ouverte avec les ingrédients de `recipe`,
+/// en les consommant depuis l'inventaire du joueur. Ne fait rien si la grille
+/// n'est pas vide ou si les ingrédients manquent.
+fn fill_craft_grid_from_recipe(
+    inv: &mut Inventory,
+    recipe: &crate::crafting::Recipe,
+    registry: &Registry,
+    kind: ContainerKind,
+    grid_w: usize,
+    grid_h: usize,
+) {
+    let rw = recipe.width as usize;
+    let rh = recipe.height as usize;
+    if rw > grid_w || rh > grid_h {
+        return;
+    }
+    let grid_len = grid_w * grid_h;
+    let already_filled = match kind {
+        ContainerKind::Player => inv.craft2.iter().any(|s| !s.is_empty()),
+        _ => inv.craft3.iter().any(|s| !s.is_empty()),
+    };
+    if already_filled {
+        return;
+    }
+    // Compte les ingrédients requis par nom, puis vérifie leur disponibilité.
+    let mut needed: Vec<(ItemId, u8)> = Vec::new();
+    for name in &recipe.pattern {
+        if name.is_empty() || name == "air" {
+            continue;
+        }
+        let Some(id) = registry.item_by_name(name) else {
+            return;
+        };
+        if let Some(entry) = needed.iter_mut().find(|(i, _)| *i == id) {
+            entry.1 += 1;
+        } else {
+            needed.push((id, 1));
+        }
+    }
+    for (id, count) in &needed {
+        if inv.find_item_count(*id) < *count {
+            return;
+        }
+    }
+    for (id, count) in &needed {
+        inv.consume_item(*id, *count);
+    }
+    let mut new_grid = vec![ItemStack::empty(); grid_len];
+    for y in 0..rh {
+        for x in 0..rw {
+            let name = &recipe.pattern[y * rw + x];
+            if name.is_empty() || name == "air" {
+                continue;
+            }
+            if let Some(id) = registry.item_by_name(name) {
+                new_grid[y * grid_w + x] = ItemStack::new(id, 1);
+            }
+        }
+    }
+    match kind {
+        ContainerKind::Player => inv.craft2 = new_grid,
+        _ => inv.craft3 = new_grid,
     }
 }
 

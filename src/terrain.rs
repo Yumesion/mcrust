@@ -2,6 +2,16 @@ use crate::block::BlockId;
 use crate::chunk::{Chunk, CHUNK_HEIGHT, CHUNK_SIZE};
 use noise::{NoiseFn, Perlin};
 
+/// Perlin par seed dérivée, amorti par thread (évite un `Perlin::new` —
+/// initialisation de la table de permutation — à chaque appel de structure).
+fn cached_perlin(seed: u32) -> Perlin {
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<u32, Perlin>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    CACHE.with(|cell| *cell.borrow_mut().entry(seed).or_insert_with(|| Perlin::new(seed)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Biome {
     Plains,
@@ -133,7 +143,7 @@ fn height_for(biome: Biome, base: f64) -> i32 {
 }
 
 fn carve_caves(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
-    let cave = Perlin::new(seed.wrapping_add(99));
+    let cave = cached_perlin(seed.wrapping_add(99));
     // Surface par colonne — ne jamais ouvrir le sol ni les 8 blocs sous la surface
     for lx in 0..CHUNK_SIZE {
         for lz in 0..CHUNK_SIZE {
@@ -164,7 +174,7 @@ fn carve_caves(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
 }
 
 fn place_ores(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
-    let ore_noise = Perlin::new(seed.wrapping_add(55));
+    let ore_noise = cached_perlin(seed.wrapping_add(55));
     for lx in 0..CHUNK_SIZE {
         for lz in 0..CHUNK_SIZE {
             let wx = base_x + lx;
@@ -252,8 +262,8 @@ fn place_mangrove(chunk: &mut Chunk, lx: i32, lz: i32, height: i32, tree_h: i32)
 }
 
 /// Structures : village, donjon, mineshaft, temples, épave, stronghold
-fn try_structure(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
-    let n = Perlin::new(seed.wrapping_add(200));
+fn try_structure(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) -> Vec<(u8, [f32; 3])> {
+    let n = cached_perlin(seed.wrapping_add(200));
     let cx = CHUNK_SIZE / 2;
     let cz = CHUNK_SIZE / 2;
     let wx = base_x + cx;
@@ -272,7 +282,7 @@ fn try_structure(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
     // Stronghold rare (pierre taillée + cadres End)
     if v > 0.92 && (wx.wrapping_mul(31) ^ wz).rem_euclid(17) == 0 {
         place_stronghold(chunk, cx, cz, 20);
-        return;
+        return Vec::new();
     }
 
     // Donjon sous terre
@@ -294,11 +304,22 @@ fn try_structure(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
     }
 
     // Épave océan + monument
+    let mut spawns = Vec::new();
     if biome == Biome::Ocean && v > 0.80 {
         place_shipwreck(chunk, cx, cz, surface.max(12));
     }
     if biome == Biome::Ocean && v > 0.88 {
-        place_ocean_monument(chunk, cx, cz, (surface - 2).max(8));
+        let y0 = (surface - 2).max(8);
+        place_ocean_monument(chunk, cx, cz, y0);
+        // Gardiens du monument (drainés par `World::pending_spawns` → `MobWorld`).
+        spawns.push((
+            crate::mobs::MobKind::Guardian.as_u8(),
+            [wx as f32 + 0.5, y0 as f32 + 2.0, wz as f32 + 0.5],
+        ));
+        spawns.push((
+            crate::mobs::MobKind::ElderGuardian.as_u8(),
+            [wx as f32 - 1.5, y0 as f32 + 2.0, wz as f32 - 1.5],
+        ));
     }
 
     // Village
@@ -309,6 +330,7 @@ fn try_structure(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
             place_hut(chunk, cx + 5, cz - 4, surface);
         }
     }
+    spawns
 }
 
 fn place_hut(chunk: &mut Chunk, cx: i32, cz: i32, surface: i32) {
@@ -523,24 +545,49 @@ fn place_stronghold(chunk: &mut Chunk, cx: i32, cz: i32, y0: i32) {
     chunk.set(cx, y0 + 1, cz, BlockId::Chest);
 }
 
+/// Coordonnées de bloc déterministes (seed + type de structure) pour `/locate`
+/// et l'œil de l'Ender : renvoie un chunk dans ±2000 chunks autour de l'origine,
+/// converti en coordonnées de bloc (centre du chunk).
+pub fn locate_structure(seed: u32, kind: &str) -> (i32, i32) {
+    let mut h: u64 = (seed as u64) ^ 0x9E37_79B9_7F4A_7C15;
+    for b in kind.as_bytes() {
+        h = h.wrapping_mul(1_099_511_628_211).wrapping_add(*b as u64);
+    }
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    h ^= h >> 33;
+    let cx = (h as i32).rem_euclid(4001) - 2000;
+    let cz = ((h >> 32) as i32).rem_euclid(4001) - 2000;
+    (cx * CHUNK_SIZE + 8, cz * CHUNK_SIZE + 8)
+}
+
 /// Pluggable generation entry used by world + future mods.
 pub fn generate_chunk(chunk: &mut Chunk, seed: u32) {
     generate_chunk_dim(chunk, seed, crate::dimension::Dimension::Overworld);
 }
 
-pub fn generate_chunk_dim(chunk: &mut Chunk, seed: u32, dim: crate::dimension::Dimension) {
+/// Génère un chunk et renvoie d'éventuelles suggestions de spawn (kind_id, pos)
+/// (ex : un blaze au cœur d'une forteresse du Nether). `World` n'étant pas
+/// accessible ici (pas de dépendance vers `MobWorld`), l'appelant est
+/// responsable de les injecter dans `World::pending_spawns`.
+pub fn generate_chunk_dim(
+    chunk: &mut Chunk,
+    seed: u32,
+    dim: crate::dimension::Dimension,
+) -> Vec<(u8, [f32; 3])> {
     match dim {
         crate::dimension::Dimension::Nether => {
-            generate_nether_chunk(chunk, seed);
-            return;
+            return generate_nether_chunk(chunk, seed);
         }
         crate::dimension::Dimension::End => {
             generate_end_chunk(chunk, seed);
-            return;
+            return Vec::new();
         }
         crate::dimension::Dimension::Overworld => {}
     }
-    let perlin = Perlin::new(seed);
+    let perlin = cached_perlin(seed);
     let base_x = chunk.pos.x * CHUNK_SIZE;
     let base_z = chunk.pos.z * CHUNK_SIZE;
     let sea_level = 28;
@@ -643,15 +690,16 @@ pub fn generate_chunk_dim(chunk: &mut Chunk, seed: u32, dim: crate::dimension::D
 
     carve_caves(chunk, seed, base_x, base_z);
     place_ores(chunk, seed, base_x, base_z);
-    try_structure(chunk, seed, base_x, base_z);
+    let spawns = try_structure(chunk, seed, base_x, base_z);
 
     // Clear dirty from generation (will remesh once)
     chunk.dirty = true;
     chunk.modified = false;
+    spawns
 }
 
-fn generate_nether_chunk(chunk: &mut Chunk, seed: u32) {
-    let perlin = Perlin::new(seed.wrapping_add(0x4E45));
+fn generate_nether_chunk(chunk: &mut Chunk, seed: u32) -> Vec<(u8, [f32; 3])> {
+    let perlin = cached_perlin(seed.wrapping_add(0x4E45));
     let base_x = chunk.pos.x * CHUNK_SIZE;
     let base_z = chunk.pos.z * CHUNK_SIZE;
     let ceiling = CHUNK_HEIGHT - 2;
@@ -689,14 +737,15 @@ fn generate_nether_chunk(chunk: &mut Chunk, seed: u32) {
             }
         }
     }
-    try_nether_fortress(chunk, seed, base_x, base_z);
+    let spawns = try_nether_fortress(chunk, seed, base_x, base_z);
     try_bastion(chunk, seed, base_x, base_z);
     chunk.dirty = true;
     chunk.modified = false;
+    spawns
 }
 
 fn try_bastion(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
-    let n = Perlin::new(seed.wrapping_add(888));
+    let n = cached_perlin(seed.wrapping_add(888));
     let cx = CHUNK_SIZE / 2;
     let cz = CHUNK_SIZE / 2;
     let wx = base_x + cx;
@@ -731,14 +780,14 @@ fn try_bastion(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
     chunk.set(cx + 2, y0 + 1, cz, BlockId::GoldBlock);
 }
 
-fn try_nether_fortress(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
-    let n = Perlin::new(seed.wrapping_add(777));
+fn try_nether_fortress(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) -> Vec<(u8, [f32; 3])> {
+    let n = cached_perlin(seed.wrapping_add(777));
     let cx = CHUNK_SIZE / 2;
     let cz = CHUNK_SIZE / 2;
     let wx = base_x + cx;
     let wz = base_z + cz;
     if n.get([wx as f64 * 0.02, wz as f64 * 0.02]) < 0.75 {
-        return;
+        return Vec::new();
     }
     let y0 = 48;
     for dx in -6..=6 {
@@ -777,10 +826,16 @@ fn try_nether_fortress(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
             }
         }
     }
+    // Suggestion de spawn : un blaze au cœur de la forteresse (drainé par
+    // `World::pending_spawns` → `MobWorld` côté app).
+    vec![(
+        crate::mobs::MobKind::Blaze.as_u8(),
+        [wx as f32 + 0.5, y0 as f32 + 2.0, wz as f32 + 0.5],
+    )]
 }
 
 fn generate_end_chunk(chunk: &mut Chunk, seed: u32) {
-    let perlin = Perlin::new(seed.wrapping_add(0x454E));
+    let perlin = cached_perlin(seed.wrapping_add(0x454E));
     let base_x = chunk.pos.x * CHUNK_SIZE;
     let base_z = chunk.pos.z * CHUNK_SIZE;
     let island = chunk.pos.x.abs() < 2 && chunk.pos.z.abs() < 2;
@@ -821,7 +876,7 @@ fn generate_end_chunk(chunk: &mut Chunk, seed: u32) {
 }
 
 fn try_end_city(chunk: &mut Chunk, seed: u32, base_x: i32, base_z: i32) {
-    let n = Perlin::new(seed.wrapping_add(999));
+    let n = cached_perlin(seed.wrapping_add(999));
     let cx = CHUNK_SIZE / 2;
     let cz = CHUNK_SIZE / 2;
     let wx = base_x + cx;

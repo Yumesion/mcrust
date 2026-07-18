@@ -193,6 +193,21 @@ impl Registry {
             ("mangrove_log", ItemId::MangroveLog),
             ("sea_lantern", ItemId::SeaLantern),
             ("elytra", ItemId::Elytra),
+            ("red_dye", ItemId::RedDye),
+            ("blue_dye", ItemId::BlueDye),
+            ("yellow_dye", ItemId::YellowDye),
+            ("green_dye", ItemId::GreenDye),
+            ("black_dye", ItemId::BlackDye),
+            ("white_dye", ItemId::WhiteDye),
+            ("red_wool", ItemId::RedWool),
+            ("blue_wool", ItemId::BlueWool),
+            ("yellow_wool", ItemId::YellowWool),
+            ("green_wool", ItemId::GreenWool),
+            ("black_wool", ItemId::BlackWool),
+            ("oak_stairs", ItemId::OakStairs),
+            ("stone_stairs", ItemId::StoneStairs),
+            ("soul_sand", ItemId::SoulSand),
+            ("end_crystal", ItemId::EndCrystal),
             ("leather_helmet", ItemId::LeatherHelmet),
             ("leather_chestplate", ItemId::LeatherChestplate),
             ("leather_leggings", ItemId::LeatherLeggings),
@@ -730,6 +745,43 @@ fn builtin_recipes() -> Vec<Recipe> {
             "sea_lantern",
             1,
         ),
+        // Teintures
+        r("white_dye", &["bone_meal"], 1, 1, "white_dye", 2),
+        r("red_dye", &["redstone"], 1, 1, "red_dye", 1),
+        r("blue_dye", &["lapis_lazuli"], 1, 1, "blue_dye", 1),
+        r("yellow_dye", &["glowstone_dust"], 1, 1, "yellow_dye", 1),
+        r("green_dye", &["cactus"], 1, 1, "green_dye", 1),
+        r("black_dye", &["coal"], 1, 1, "black_dye", 1),
+        // Laine teintée
+        r("red_wool", &["red_dye", "wool"], 1, 2, "red_wool", 1),
+        r("blue_wool", &["blue_dye", "wool"], 1, 2, "blue_wool", 1),
+        r("yellow_wool", &["yellow_dye", "wool"], 1, 2, "yellow_wool", 1),
+        r("green_wool", &["green_dye", "wool"], 1, 2, "green_wool", 1),
+        r("black_wool", &["black_dye", "wool"], 1, 2, "black_wool", 1),
+        // Escaliers
+        r(
+            "oak_stairs",
+            &[
+                "planks", "", "", "planks", "planks", "", "planks", "planks", "planks",
+            ],
+            3,
+            3,
+            "oak_stairs",
+            4,
+        ),
+        r(
+            "stone_stairs",
+            &[
+                "cobblestone", "", "", "cobblestone", "cobblestone", "", "cobblestone",
+                "cobblestone", "cobblestone",
+            ],
+            3,
+            3,
+            "stone_stairs",
+            4,
+        ),
+        // Sable des âmes
+        r("soul_sand", &["sand", "coal"], 1, 2, "soul_sand", 1),
     ];
 
     recipes.extend(tool_set("planks", "wooden"));

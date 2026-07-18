@@ -182,10 +182,14 @@ pub struct App {
     furnace_progress: f32,
     furnace_speed: f32,
     spawner_timer: f32,
+    /// Limite le scan des hoppers à ~2.5 fois/s au lieu de chaque frame.
+    hopper_timer: f32,
     net_sync_timer: f32,
     creative_search: String,
-    chunk_gen_rx: Option<crossbeam_channel::Receiver<(ChunkPos, crate::chunk::Chunk)>>,
-    chunk_gen_tx: Option<crossbeam_channel::Sender<(ChunkPos, crate::chunk::Chunk)>>,
+    chunk_gen_rx:
+        Option<crossbeam_channel::Receiver<(ChunkPos, crate::chunk::Chunk, Vec<(u8, [f32; 3])>)>>,
+    chunk_gen_tx:
+        Option<crossbeam_channel::Sender<(ChunkPos, crate::chunk::Chunk, Vec<(u8, [f32; 3])>)>>,
     last_async_request: Instant,
     keybinds: KeyBinds,
     remapping: Option<Action>,
@@ -273,6 +277,7 @@ impl App {
             furnace_progress: 0.0,
             furnace_speed: 1.0,
             spawner_timer: 0.0,
+            hopper_timer: 0.0,
             net_sync_timer: 0.0,
             creative_search: String::new(),
             chunk_gen_rx: Some(rx),
@@ -321,9 +326,18 @@ impl App {
 
     fn rebuild_dirty_meshes(&mut self) {
         let Some(renderer) = &self.renderer else { return };
-        // Cap par frame pour éviter un freeze quand plein de chunks arrivent en async
-        const MAX_MESHES_PER_FRAME: usize = 4;
-        let dirty = self.world.dirty_chunks();
+        // Cap par frame ; plus proches d'abord pour un streaming fluide
+        const MAX_MESHES_PER_FRAME: usize = 6;
+        let center = ChunkPos::from_world(
+            self.player.camera.position.x as i32,
+            self.player.camera.position.z as i32,
+        );
+        let mut dirty = self.world.dirty_chunks();
+        dirty.sort_by_key(|p| {
+            let dx = p.x - center.x;
+            let dz = p.z - center.z;
+            dx * dx + dz * dz
+        });
         for pos in dirty.into_iter().take(MAX_MESHES_PER_FRAME) {
             if let Some(mesh) = self.world.rebuild_mesh(pos, &renderer.device) {
                 self.world.meshes.insert(pos, mesh);
@@ -572,6 +586,15 @@ impl App {
                         }
                     }
                 }
+                ServerMessage::FurnaceSync { .. } => {
+                    // Pas d'état de fourneau distant détaillé pour l'instant :
+                    // seule la progression de l'hôte transite (extensible plus tard).
+                }
+                ServerMessage::DimensionChange { id, dimension: _, pos } => {
+                    if let Some(p) = self.remotes.get_mut(&id) {
+                        p.position = Vec3::from_array(pos);
+                    }
+                }
                 _ => {}
             }
         }
@@ -583,10 +606,17 @@ impl App {
     fn update(&mut self, dt: f32) {
         self.poll_net();
 
-        // Async chunk ingest
+        // Async chunk ingest (limité / frame pour éviter un spike)
         if let Some(rx) = &self.chunk_gen_rx {
-            while let Ok((pos, chunk)) = rx.try_recv() {
-                self.world.ingest_generated(pos, chunk);
+            let mut ingested = 0usize;
+            while ingested < 8 {
+                match rx.try_recv() {
+                    Ok((pos, chunk, spawns)) => {
+                        self.world.ingest_generated(pos, chunk, spawns);
+                        ingested += 1;
+                    }
+                    Err(_) => break,
+                }
             }
         }
 
@@ -601,6 +631,31 @@ impl App {
                 self.world.request_chunks_async(center, tx);
             }
             self.last_async_request = Instant::now();
+        }
+
+        // Suggestions de spawn issues de la génération (forteresse, monument…)
+        if !self.world.pending_spawns.is_empty() {
+            let batch: Vec<_> = self
+                .world
+                .pending_spawns
+                .drain(..self.world.pending_spawns.len().min(8))
+                .collect();
+            for (kind, pos) in batch {
+                if let Some(k) = crate::mobs::MobKind::from_u8(kind) {
+                    // Évite les doublons trop denses
+                    let p = Vec3::from_array(pos);
+                    let crowded = self
+                        .mobs
+                        .mobs
+                        .iter()
+                        .filter(|m| m.kind == k && m.position.distance(p) < 8.0)
+                        .count()
+                        >= 3;
+                    if !crowded {
+                        self.mobs.mobs.push(crate::mobs::Mob::new(k, p, 0.0));
+                    }
+                }
+            }
         }
 
         let sprint = if self.input.sprint && !self.input.sneak {
@@ -722,21 +777,7 @@ impl App {
             1.0
         };
         let world_ref = &self.world;
-        let surface = |x: f32, z: f32| -> f32 {
-            let ix = x.floor() as i32;
-            let iz = z.floor() as i32;
-            for y in (1..120).rev() {
-                let b = world_ref.get_block(ix, y, iz);
-                if b.is_solid() && !b.is_fluid() {
-                    // Dalle : surface à mi-hauteur
-                    if b.is_slab() {
-                        return y as f32 + 0.5;
-                    }
-                    return (y + 1) as f32;
-                }
-            }
-            40.0
-        };
+        let surface = |x: f32, z: f32| -> f32 { world_ref.surface_y_fast(x, z) };
         let solid = |x: i32, y: i32, z: i32| -> bool {
             let b = world_ref.get_block(x, y, z);
             b.is_solid() && !b.is_fluid() && !b.is_slab()
@@ -791,6 +832,7 @@ impl App {
             self.entities.spawn_arrow(origin, dir, 3.0);
         }
         self.tick_crops(dt);
+        self.tick_end_crystals(dt);
         self.portal_cooldown = (self.portal_cooldown - dt).max(0.0);
         if self.portal_cooldown <= 0.0 {
             let feet = self.player.feet_position();
@@ -836,7 +878,7 @@ impl App {
                 feet.x.floor() as i32,
                 feet.y.floor() as i32,
                 feet.z.floor() as i32,
-                10,
+                6,
             );
         }
 
@@ -917,15 +959,17 @@ impl App {
             }
         }
 
-        // Hoppers : transfert coffre→coffre
-        {
+        // Hoppers : transfert coffre→coffre (limité à ~2.5 Hz, pas chaque frame)
+        self.hopper_timer += dt;
+        if self.hopper_timer > 0.4 {
+            self.hopper_timer = 0.0;
             let p = self.player.camera.position;
             crate::mechanics::tick_hoppers(
                 &mut self.world,
                 p.x.floor() as i32,
                 p.y.floor() as i32,
                 p.z.floor() as i32,
-                8,
+                4,
             );
         }
 
@@ -1052,6 +1096,12 @@ impl App {
                 net.send(ClientMessage::Stats {
                     health: self.player.health,
                     hunger: self.player.hunger,
+                });
+                net.send(ClientMessage::FurnaceSync {
+                    progress: self.furnace_progress,
+                    input: self.player.inventory.furnace_input.id.as_u16(),
+                    fuel: self.player.inventory.furnace_fuel.id.as_u16(),
+                    output: self.player.inventory.furnace_output.id.as_u16(),
                 });
                 let i_am_authority = net.player_id.map(|id| id <= 1).unwrap_or(false);
                 if i_am_authority {
@@ -1214,8 +1264,9 @@ impl App {
                     return;
                 }
             }
-            // Lancer : indique la direction 0,0 (île End / stronghold stub)
-            let target = Vec3::new(0.0, eye.y, 0.0);
+            // Lancer : indique la direction du stronghold le plus proche (déterministe seed+type)
+            let (sx, sz) = terrain::locate_structure(self.world.seed, "stronghold");
+            let target = Vec3::new(sx as f32, eye.y, sz as f32);
             let dir = (target - eye).normalize_or_zero();
             self.entities.spawn_arrow(eye, dir, 2.5);
             if !self.player.is_creative() {
@@ -1372,6 +1423,49 @@ impl App {
                             self.player.inventory.consume_selected(1);
                         }
                     }
+                    return;
+                }
+            }
+
+            // Teinture sur laine : recolore le bloc
+            let dye_wool = match held.id {
+                ItemId::RedDye => Some(BlockId::RedWool),
+                ItemId::BlueDye => Some(BlockId::BlueWool),
+                ItemId::YellowDye => Some(BlockId::YellowWool),
+                ItemId::GreenDye => Some(BlockId::GreenWool),
+                ItemId::BlackDye => Some(BlockId::BlackWool),
+                ItemId::WhiteDye => Some(BlockId::Wool),
+                _ => None,
+            };
+            if let Some(new_wool) = dye_wool {
+                if matches!(
+                    looking,
+                    BlockId::Wool
+                        | BlockId::RedWool
+                        | BlockId::BlueWool
+                        | BlockId::YellowWool
+                        | BlockId::GreenWool
+                        | BlockId::BlackWool
+                ) && looking != new_wool
+                {
+                    self.world.set_block(
+                        hit.block_pos.x,
+                        hit.block_pos.y,
+                        hit.block_pos.z,
+                        new_wool,
+                    );
+                    self.world.mark_neighbors_dirty(
+                        hit.block_pos.x,
+                        hit.block_pos.y,
+                        hit.block_pos.z,
+                    );
+                    if !creative {
+                        self.player.inventory.consume_selected(1);
+                    }
+                    if let Some(a) = &self.audio {
+                        a.place_block();
+                    }
+                    self.save_status = "Laine teintée !".into();
                     return;
                 }
             }
@@ -1780,11 +1874,21 @@ impl App {
                     }
                 } else {
                     place_block(&mut self.world, hit, block);
+                    if matches!(block, BlockId::Piston | BlockId::StickyPiston) {
+                        let facing = crate::mechanics::facing_from_forward(forward);
+                        self.world.piston_facing.insert(
+                            (hit.place_pos.x, hit.place_pos.y, hit.place_pos.z),
+                            facing,
+                        );
+                    }
                     if !creative {
                         self.player.inventory.consume_selected(1);
                     }
                     if let Some(a) = &self.audio {
                         a.place_block();
+                    }
+                    if block == BlockId::SoulSand {
+                        self.try_wither_ritual(hit.place_pos.x, hit.place_pos.y, hit.place_pos.z);
                     }
                 }
                 if let Some(net) = &self.net {
@@ -1797,6 +1901,33 @@ impl App {
                 }
             } else {
                 self.player.try_eat();
+            }
+        }
+    }
+
+    /// Si des cristaux de l'End sont posés près du centre (0,0), ils soignent
+    /// lentement le dragon de l'Ender pendant qu'il est vivant.
+    fn tick_end_crystals(&mut self, dt: f32) {
+        if self.world.dimension != Dimension::End {
+            return;
+        }
+        let mut crystals = 0i32;
+        for dx in -16..=16 {
+            for dz in -16..=16 {
+                for dy in 40..=90 {
+                    if self.world.get_block(dx, dy, dz) == BlockId::EndCrystal {
+                        crystals += 1;
+                    }
+                }
+            }
+        }
+        if crystals == 0 {
+            return;
+        }
+        for mob in &mut self.mobs.mobs {
+            if mob.kind == crate::mobs::MobKind::EnderDragon && mob.health > 0.0 {
+                let max_health = mob.kind.max_health();
+                mob.health = (mob.health + crystals as f32 * 2.0 * dt).min(max_health);
             }
         }
     }
@@ -1913,6 +2044,9 @@ impl App {
         };
         world.render_distance = self.world.render_distance;
         self.world = world;
+        if let Some(net) = &self.net {
+            net.send(ClientMessage::EnterDimension { dimension: to.as_u8() });
+        }
         self.mobs = MobWorld::default();
         self.entities = EntityWorld::default();
         self.xp = XpWorld::default();
@@ -1986,7 +2120,7 @@ impl App {
                         .set_block(px, y + 1 + hy, pz, BlockId::EndStone);
                 }
                 self.world
-                    .set_block(px, y + 11, pz, BlockId::Glowstone);
+                    .set_block(px, y + 11, pz, BlockId::EndCrystal);
             }
             self.mobs.mobs.push(crate::mobs::Mob::new(
                 crate::mobs::MobKind::EnderDragon,
@@ -2036,6 +2170,51 @@ impl App {
             }
         }
         self.save_status = "Portail de l'End activé !".into();
+    }
+
+    /// Rituel du Wither : détecte un T de sable des âmes (3 en bas + 2 en tige)
+    /// autour du bloc qui vient d'être posé et invoque un Wither s'il est complet.
+    fn try_wither_ritual(&mut self, px: i32, py: i32, pz: i32) {
+        let is_soul = |w: &World, x: i32, y: i32, z: i32| w.get_block(x, y, z) == BlockId::SoulSand;
+        // (dx, dz) : direction de la barre horizontale du T.
+        for (dx, dz) in [(1, 0), (0, 1)] {
+            // Le bloc posé peut être n'importe quelle des 5 positions du motif :
+            // barre gauche/centre/droite (y), ou tige (y+1 / y+2) au-dessus du centre.
+            let candidates = [
+                (px, py, pz),                 // posé = centre de la barre
+                (px + dx, py, pz + dz),        // posé = extrémité gauche → centre = posé + offset
+                (px - dx, py, pz - dz),        // posé = extrémité droite
+                (px, py - 1, pz),              // posé = première tige
+                (px, py - 2, pz),              // posé = deuxième tige
+            ];
+            for &(cx, cy, cz) in &candidates {
+                let pattern_ok = is_soul(&self.world, cx - dx, cy, cz - dz)
+                    && is_soul(&self.world, cx, cy, cz)
+                    && is_soul(&self.world, cx + dx, cy, cz + dz)
+                    && is_soul(&self.world, cx, cy + 1, cz)
+                    && is_soul(&self.world, cx, cy + 2, cz);
+                if pattern_ok {
+                    for &(bx, by, bz) in &[
+                        (cx - dx, cy, cz - dz),
+                        (cx, cy, cz),
+                        (cx + dx, cy, cz + dz),
+                        (cx, cy + 1, cz),
+                        (cx, cy + 2, cz),
+                    ] {
+                        self.world.set_block(bx, by, bz, BlockId::Air);
+                        self.world.mark_neighbors_dirty(bx, by, bz);
+                    }
+                    let spawn_pos = Vec3::new(cx as f32 + 0.5, cy as f32 + 3.0, cz as f32 + 0.5);
+                    self.mobs.mobs.push(crate::mobs::Mob::new(
+                        crate::mobs::MobKind::Wither,
+                        spawn_pos,
+                        0.0,
+                    ));
+                    self.save_status = "Le Wither s'éveille !".into();
+                    return;
+                }
+            }
+        }
     }
 
     /// Traite une ligne de chat validée (commande ou message).

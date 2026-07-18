@@ -18,6 +18,15 @@ pub enum ClientMessage {
     Stats { health: f32, hunger: f32 },
     /// Snapshot mobs (kind_id, pos, yaw)
     Mobs { mobs: Vec<(u8, [f32; 3], f32)> },
+    /// Sync fourneau (progression + items, 0=air)
+    FurnaceSync {
+        progress: f32,
+        input: u16,
+        fuel: u16,
+        output: u16,
+    },
+    /// Le joueur local change de dimension (0 overworld, 1 nether, 2 end)
+    EnterDimension { dimension: u8 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +78,17 @@ pub enum ServerMessage {
         id: u32,
         health: f32,
         hunger: f32,
+    },
+    /// Progression fourneau d'un joueur distant (simplifiée)
+    FurnaceSync {
+        id: u32,
+        progress: f32,
+    },
+    /// Un joueur distant a changé de dimension
+    DimensionChange {
+        id: u32,
+        dimension: u8,
+        pos: [f32; 3],
     },
 }
 

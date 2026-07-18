@@ -18,7 +18,7 @@ pub const ATLAS_SIZE: u32 = TILE * ATLAS_TILES;
 const GRASS_TINT: [u8; 3] = [0x91, 0xBD, 0x59];
 const LEAVES_TINT: [u8; 3] = [0x77, 0xAB, 0x2F];
 
-const TILE_SPECS: [(u8, &str, Tint); 114] = [
+const TILE_SPECS: [(u8, &str, Tint); 121] = [
     (0, "textures/block/grass_block_top.png", Tint::Grass),
     (1, "textures/block/grass_block_side.png", Tint::GrassSide),
     (2, "textures/block/dirt.png", Tint::None),
@@ -133,6 +133,13 @@ const TILE_SPECS: [(u8, &str, Tint); 114] = [
     (111, "textures/block/mangrove_log.png", Tint::None),
     (112, "textures/block/mangrove_log_top.png", Tint::None),
     (113, "textures/block/sea_lantern.png", Tint::None),
+    (114, "textures/block/red_wool.png", Tint::None),
+    (115, "textures/block/blue_wool.png", Tint::None),
+    (116, "textures/block/yellow_wool.png", Tint::None),
+    (117, "textures/block/green_wool.png", Tint::None),
+    (118, "textures/block/black_wool.png", Tint::None),
+    (119, "textures/block/soul_sand.png", Tint::None),
+    (120, "textures/block/dragon_egg.png", Tint::None),
 ];
 
 #[derive(Clone)]
@@ -704,6 +711,16 @@ pub fn item_tile_index(item: crate::item::ItemId) -> Option<u8> {
         Prismarine | SeaLantern => 109,
         Sculk => 110,
         MangroveLog => 111,
+        RedDye | RedWool => 114,
+        BlueDye | BlueWool => 115,
+        YellowDye | YellowWool => 116,
+        GreenDye | GreenWool => 117,
+        BlackDye | BlackWool => 118,
+        WhiteDye => 46,
+        OakStairs => 10,
+        StoneStairs => 9,
+        SoulSand => 119,
+        EndCrystal => 120,
         _ if item.is_armor() => 33,
         _ if item.is_tool() => 3,
         _ => return None,

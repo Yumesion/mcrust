@@ -6,10 +6,16 @@ use crate::world::World;
 /// Tick fluides autour du joueur (rayon limité pour perf).
 pub fn tick_fluids(world: &mut World, cx: i32, cy: i32, cz: i32, radius: i32) {
     let mut updates: Vec<(i32, i32, i32, BlockId)> = Vec::new();
+    let r = radius.min(8);
+    // Cap de mises à jour / tick pour éviter les cascades coûteuses
+    const MAX_UPDATES: usize = 48;
 
-    for dy in -radius..=radius {
-        for dz in -radius..=radius {
-            for dx in -radius..=radius {
+    'scan: for dy in -r..=r {
+        for dz in -r..=r {
+            for dx in -r..=r {
+                if updates.len() >= MAX_UPDATES {
+                    break 'scan;
+                }
                 let x = cx + dx;
                 let y = cy + dy;
                 let z = cz + dz;
@@ -40,6 +46,9 @@ pub fn tick_fluids(world: &mut World, cx: i32, cy: i32, cz: i32, radius: i32) {
                 // Propagation latérale (1 case) si support solide
                 if below.is_solid() && !below.is_fluid() {
                     for (ox, oz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        if updates.len() >= MAX_UPDATES {
+                            break 'scan;
+                        }
                         let nx = x + ox;
                         let nz = z + oz;
                         let nb = world.get_block(nx, y, nz);

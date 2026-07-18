@@ -500,15 +500,12 @@ pub fn execute(line: &str, ctx: &mut CommandContext<'_>) -> CommandResult {
         "locate" => {
             let kind = args.first().copied().unwrap_or("stronghold");
             let seed = ctx.world.seed;
-            // Stub : points vers une structure déterministe près de 0,0
-            let (tx, tz) = match kind {
-                "stronghold" | "end" => (seed as i32 % 200 - 100, (seed / 7) as i32 % 200 - 100),
-                "village" => (80, 80),
-                "dungeon" | "mineshaft" => (40, -60),
-                "temple" => (-90, 50),
-                _ => (0, 0),
-            };
-            CommandResult::Ok(format!("/{kind}/ ≈ {tx}, ~, {tz}"))
+            let (bx, bz) = crate::terrain::locate_structure(seed, kind);
+            let p = ctx.player.camera.position;
+            let dist = ((bx as f32 - p.x).powi(2) + (bz as f32 - p.z).powi(2)).sqrt();
+            CommandResult::Ok(format!(
+                "/{kind}/ ≈ {bx}, ~, {bz} (dist {dist:.0})"
+            ))
         }
         "fill" => {
             if args.len() < 7 {
@@ -716,6 +713,21 @@ pub fn item_from_name(name: &str) -> Option<ItemId> {
         "mangrove_log" => ItemId::MangroveLog,
         "sea_lantern" => ItemId::SeaLantern,
         "elytra" => ItemId::Elytra,
+        "red_dye" => ItemId::RedDye,
+        "blue_dye" => ItemId::BlueDye,
+        "yellow_dye" => ItemId::YellowDye,
+        "green_dye" => ItemId::GreenDye,
+        "black_dye" => ItemId::BlackDye,
+        "white_dye" => ItemId::WhiteDye,
+        "red_wool" => ItemId::RedWool,
+        "blue_wool" => ItemId::BlueWool,
+        "yellow_wool" => ItemId::YellowWool,
+        "green_wool" => ItemId::GreenWool,
+        "black_wool" => ItemId::BlackWool,
+        "oak_stairs" => ItemId::OakStairs,
+        "stone_stairs" => ItemId::StoneStairs,
+        "soul_sand" => ItemId::SoulSand,
+        "end_crystal" => ItemId::EndCrystal,
         _ => return None,
     })
 }
@@ -859,5 +871,20 @@ pub fn creative_palette() -> Vec<ItemId> {
         ItemId::WoodenSword,
         ItemId::IronSword,
         ItemId::DiamondSword,
+        ItemId::RedDye,
+        ItemId::BlueDye,
+        ItemId::YellowDye,
+        ItemId::GreenDye,
+        ItemId::BlackDye,
+        ItemId::WhiteDye,
+        ItemId::RedWool,
+        ItemId::BlueWool,
+        ItemId::YellowWool,
+        ItemId::GreenWool,
+        ItemId::BlackWool,
+        ItemId::OakStairs,
+        ItemId::StoneStairs,
+        ItemId::SoulSand,
+        ItemId::EndCrystal,
     ]
 }

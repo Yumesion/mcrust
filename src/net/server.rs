@@ -306,6 +306,22 @@ fn process_client_msg(
         ClientMessage::Mobs { mobs } => {
             broadcast(clients, id, &ServerMessage::MobSync { mobs });
         }
+        ClientMessage::FurnaceSync { progress, .. } => {
+            broadcast(clients, id, &ServerMessage::FurnaceSync { id, progress });
+        }
+        ClientMessage::EnterDimension { dimension } => {
+            let pos = clients
+                .lock()
+                .unwrap()
+                .get(&id)
+                .map(|c| c.pos.to_array())
+                .unwrap_or([0.0; 3]);
+            broadcast(
+                clients,
+                id,
+                &ServerMessage::DimensionChange { id, dimension, pos },
+            );
+        }
     }
     Ok(())
 }

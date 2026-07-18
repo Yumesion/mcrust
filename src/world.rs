@@ -56,6 +56,11 @@ pub struct World {
     /// Contenu des coffres
     pub chests: HashMap<(i32, i32, i32), Vec<crate::item::ItemStack>>,
     pub dimension: Dimension,
+    /// Orientation de poussée des pistons (posée au placement, sinon "loin du levier").
+    pub piston_facing: HashMap<(i32, i32, i32), (i8, i8, i8)>,
+    /// Spawns hostiles suggérés par la génération de terrain (ex: blaze en forteresse),
+    /// à drainer par la boucle de jeu (`app.rs`) dans le `MobWorld`.
+    pub pending_spawns: Vec<(u8, [f32; 3])>,
 }
 
 impl World {
@@ -69,6 +74,8 @@ impl World {
             time_of_day: 0.25,
             chests: HashMap::new(),
             dimension: Dimension::Overworld,
+            piston_facing: HashMap::new(),
+            pending_spawns: Vec::new(),
         }
     }
 
@@ -115,13 +122,21 @@ impl World {
     pub fn ensure_chunk_sync(&mut self, pos: ChunkPos) {
         if !self.chunks.contains_key(&pos) {
             let mut chunk = Chunk::new(pos);
-            terrain::generate_chunk_dim(&mut chunk, self.dimension.world_seed(self.seed), self.dimension);
+            let spawns =
+                terrain::generate_chunk_dim(&mut chunk, self.dimension.world_seed(self.seed), self.dimension);
             self.chunks.insert(pos, chunk);
+            self.pending_spawns.extend(spawns);
         }
     }
 
     /// Queue chunk generation jobs; call `poll_async` later.
-    pub fn request_chunks_async(&self, center: ChunkPos, tx: &crossbeam_channel::Sender<(ChunkPos, Chunk)>) {
+    /// Un `rayon::spawn` par job (pool partagé) au lieu d'un thread OS dédié
+    /// par appel : moins de coût de création, même parallélisme utile.
+    pub fn request_chunks_async(
+        &self,
+        center: ChunkPos,
+        tx: &crossbeam_channel::Sender<(ChunkPos, Chunk, Vec<(u8, [f32; 3])>)>,
+    ) {
         let seed = self.dimension.world_seed(self.seed);
         let dim = self.dimension;
         let existing: HashSet<_> = self.chunks.keys().copied().collect();
@@ -147,21 +162,42 @@ impl World {
             dx * dx + dz * dz
         });
         jobs.truncate(16);
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            use rayon::prelude::*;
-            jobs.into_par_iter().for_each(|pos| {
+        for pos in jobs {
+            let tx = tx.clone();
+            rayon::spawn(move || {
                 let mut chunk = Chunk::new(pos);
-                terrain::generate_chunk_dim(&mut chunk, seed, dim);
-                let _ = tx.send((pos, chunk));
+                let spawns = terrain::generate_chunk_dim(&mut chunk, seed, dim);
+                let _ = tx.send((pos, chunk, spawns));
             });
-        });
+        }
     }
 
-    pub fn ingest_generated(&mut self, pos: ChunkPos, chunk: Chunk) {
+    pub fn ingest_generated(&mut self, pos: ChunkPos, chunk: Chunk, spawns: Vec<(u8, [f32; 3])>) {
         if !self.chunks.contains_key(&pos) {
             self.chunks.insert(pos, chunk);
+            self.pending_spawns.extend(spawns);
         }
+    }
+
+    /// Hauteur de surface rapide : lit directement le chunk (si chargé) et
+    /// scanne la colonne une fois, sans passer par `get_block` par y (évite
+    /// une résolution de `ChunkPos` + lookup HashMap à chaque itération).
+    pub fn surface_y_fast(&self, x: f32, z: f32) -> f32 {
+        let ix = x.floor() as i32;
+        let iz = z.floor() as i32;
+        let (chunk_pos, lx, _, lz) = Self::world_to_local(ix, 0, iz);
+        if let Some(chunk) = self.chunks.get(&chunk_pos) {
+            for y in (1..CHUNK_HEIGHT).rev() {
+                let b = chunk.get(lx, y, lz);
+                if b.is_solid() && !b.is_fluid() {
+                    if b.is_slab() {
+                        return y as f32 + 0.5;
+                    }
+                    return (y + 1) as f32;
+                }
+            }
+        }
+        40.0
     }
 
     /// Génère seulement un petit rayon autour du joueur (sync, rapide).
@@ -248,28 +284,32 @@ impl World {
     }
 
     pub fn rebuild_mesh(&mut self, pos: ChunkPos, device: &wgpu::Device) -> Option<ChunkMesh> {
-        let chunk = self.chunks.get(&pos)?.clone();
-        let chunks_ref = &self.chunks;
-
         // Jamais régénérer un voisin manquant ici : c'était catastrophique
         // (lumière locale = des milliers d'accès → minutes de freeze).
+        // Pas de `.clone()` du chunk : on mesh directement depuis la référence
+        // empruntée à `self.chunks`, le `get_mut` de fin arrive après la fin
+        // de ce scope d'emprunt immuable.
         let MeshData {
             opaque,
             transparent,
-        } = mesh_chunk(&chunk, |wx, wy, wz| {
-            if wy < 0 || wy >= CHUNK_HEIGHT {
-                return BlockId::Air;
-            }
-            let npos = ChunkPos::from_world(wx, wz);
-            chunks_ref
-                .get(&npos)
-                .map(|c| {
-                    let lx = wx.rem_euclid(CHUNK_SIZE);
-                    let lz = wz.rem_euclid(CHUNK_SIZE);
-                    c.get(lx, wy, lz)
-                })
-                .unwrap_or(BlockId::Air)
-        });
+        } = {
+            let chunk = self.chunks.get(&pos)?;
+            let chunks_ref = &self.chunks;
+            mesh_chunk(chunk, |wx, wy, wz| {
+                if wy < 0 || wy >= CHUNK_HEIGHT {
+                    return BlockId::Air;
+                }
+                let npos = ChunkPos::from_world(wx, wz);
+                chunks_ref
+                    .get(&npos)
+                    .map(|c| {
+                        let lx = wx.rem_euclid(CHUNK_SIZE);
+                        let lz = wz.rem_euclid(CHUNK_SIZE);
+                        c.get(lx, wy, lz)
+                    })
+                    .unwrap_or(BlockId::Air)
+            })
+        };
 
         if let Some(chunk) = self.chunks.get_mut(&pos) {
             chunk.dirty = false;
