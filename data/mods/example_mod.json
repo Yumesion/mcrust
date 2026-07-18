@@ -1,0 +1,11 @@
+{
+  "meta": {
+    "id": "example",
+    "name": "Exemple Mod Pack",
+    "version": "0.1.0",
+    "description": "Pack JSON d'exemple. Ajoutez recettes/items pour porter des mods Java."
+  },
+  "items": {},
+  "blocks": {},
+  "recipes": []
+}

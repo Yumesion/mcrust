@@ -1,0 +1,44 @@
+[package]
+name = "mc-rust"
+version = "1.0.0"
+edition = "2021"
+description = "Clone Minecraft-like performant en Rust — v1+ (survival, biomes, multi, registry mods)"
+license = "MIT"
+default-run = "mc-rust"
+
+[[bin]]
+name = "mc-rust"
+path = "src/main.rs"
+
+[[bin]]
+name = "mc-rust-server"
+path = "src/bin/server.rs"
+
+[dependencies]
+winit = "0.30"
+wgpu = "24"
+pollster = "0.4"
+glam = { version = "0.29", features = ["serde"] }
+bytemuck = { version = "1", features = ["derive"] }
+image = "0.25"
+noise = "0.9"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bincode = "1"
+dirs = "6"
+env_logger = "0.11"
+log = "0.4"
+egui = "0.31"
+egui-wgpu = "0.31"
+egui-winit = "0.31"
+rayon = "1.10"
+crossbeam-channel = "0.5"
+clap = { version = "4", features = ["derive"] }
+zip = "2"
+rodio = "0.20"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3

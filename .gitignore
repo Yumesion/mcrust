@@ -1,0 +1,6 @@
+/target
+/assets/skin.png
+# Textures Mojang extraites localement (ne pas publier)
+/assets/minecraft/
+*.swp
+.DS_Store
